@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoImageAudio — Diarización GPU &amp; XML para Premiere Pro</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">AI</div>
+      <div>
+        <h1>AutoImageAudio</h1>
+        <p class="subtitle">Identificación local de hablantes en GPU &rarr; Iconos PNG en Adobe Premiere Pro</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="gpuBadge" class="badge badge-muted">Detectando hardware...</span>
+      <button id="releaseGpuBtn" class="btn btn-secondary btn-sm" type="button" title="Descarga los modelos de la tarjeta gráfica y libera la VRAM ocupada">
+        Liberar VRAM GPU
+      </button>
+      <button id="openProfilesBtn" class="btn btn-secondary" type="button">
+        Perfiles de voz (<span id="profilesCount">0</span>)
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- STEP 1: UPLOAD & ANALYZE -->
+    <section class="card" id="stepUpload">
+      <div class="card-header">
+        <span class="step-pill">1</span>
+        <div>
+          <h2>Cargar audio o video</h2>
+          <p class="muted">Pista mezclada (MP3, WAV, M4A, FLAC, OGG, MP4, MKV, MOV). Todo se procesa 100% local en tu equipo.</p>
+        </div>
+      </div>
+
+      <div id="recentJobsBar" class="recent-jobs-bar hidden">
+        <span class="muted">Reabrir análisis reciente:</span>
+        <select id="recentJobsSelect"></select>
+        <button id="loadRecentJobBtn" class="btn btn-secondary btn-sm" type="button">Abrir</button>
+      </div>
+
+      <div class="upload-grid">
+        <label class="dropzone" id="dropzone" for="audioFileInput">
+          <input id="audioFileInput" type="file" accept="audio/*,video/*,.mkv,.mov,.mp4,.mp3,.wav,.m4a,.flac,.ogg,.webm" hidden />
+          <div class="dropzone-icon">🎙️</div>
+          <div class="dropzone-title" id="dropzoneTitle">Arrastra tu audio o video aquí</div>
+          <div class="dropzone-sub" id="dropzoneSub">o haz clic para seleccionar un archivo</div>
+        </label>
+
+        <div class="or-divider"><span>o</span></div>
+
+        <div class="local-path-box">
+          <label for="localPathInput">Ruta local en Windows (ideal para videos pesados sin copiar)</label>
+          <input
+            id="localPathInput"
+            type="text"
+            placeholder="Ej: D:\Videos\podcast_episodio_12.mp4"
+            autocomplete="off"
+          />
+          <small class="muted">Si escribes una ruta local, se leerá directamente desde tu disco.</small>
+        </div>
+      </div>
+
+      <div class="options-grid">
+        <div class="field">
+          <label for="numSpeakersSelect">Número de hablantes</label>
+          <select id="numSpeakersSelect">
+            <option value="">Automático</option>
+            <option value="1">1 hablante</option>
+            <option value="2">2 hablantes</option>
+            <option value="3">3 hablantes</option>
+            <option value="4">4 hablantes</option>
+            <option value="5">5 hablantes</option>
+            <option value="6">6 hablantes</option>
+            <option value="7">7 hablantes</option>
+            <option value="8">8 hablantes</option>
+          </select>
+          <small class="muted">Si sabes cuántas personas hablan, indícalo aquí para mayor precisión</small>
+        </div>
+
+        <div class="field">
+          <label for="distanceSlider">
+            Sensibilidad de separación: <strong id="distanceVal">0.30</strong>
+          </label>
+          <input id="distanceSlider" type="range" min="0.16" max="0.52" step="0.02" value="0.30" />
+          <small class="muted">Menor = separa voces parecidas · Mayor = agrupa más</small>
+        </div>
+
+        <div class="field">
+          <label for="switchPenaltySlider">
+            Estabilidad (evitar cambios falsos): <strong id="switchPenaltyVal">0.08</strong>
+          </label>
+          <input id="switchPenaltySlider" type="range" min="0.00" max="0.28" step="0.02" value="0.08" />
+          <small class="muted">Mayor = evita saltos rápidos Persona 1 &harr; Persona 2</small>
+        </div>
+
+        <div class="field">
+          <label for="overlapThresholdSlider">
+            Sensibilidad de voces simultáneas: <strong id="overlapThresholdVal">0.26</strong>
+          </label>
+          <input id="overlapThresholdSlider" type="range" min="0.14" max="0.45" step="0.02" value="0.26" />
+          <small class="muted">Menor = detecta 2, 3+ voces a la vez más fácilmente · Mayor = más estricto</small>
+        </div>
+
+        <div class="field">
+          <label for="profileThresholdSlider">
+            Umbral de similitud de perfiles: <strong id="profileThresholdVal">75%</strong>
+          </label>
+          <input id="profileThresholdSlider" type="range" min="55" max="95" step="1" value="75" />
+          <small class="muted">Probabilidad mínima para auto-asignar un perfil guardado</small>
+        </div>
+
+        <div class="field">
+          <label for="mergeGapInput">Unir pausas menores a (seg)</label>
+          <input id="mergeGapInput" type="number" min="0" max="3" step="0.05" value="0.35" />
+          <small class="muted">Evita parpadeo al respirar</small>
+        </div>
+
+        <div class="field">
+          <label for="minSegInput">Duración mínima de clip (seg)</label>
+          <input id="minSegInput" type="number" min="0.05" max="3" step="0.05" value="0.25" />
+          <small class="muted">Ignora ruidos muy breves</small>
+        </div>
+      </div>
+
+      <div class="analyze-footer">
+        <div class="analyze-checks">
+          <label class="checkbox-inline">
+            <input id="detectOverlapsCheckbox" type="checkbox" checked />
+            <span>Detectar voces simultáneas (cuando hablan 2 o más personas al mismo tiempo)</span>
+          </label>
+          <label class="checkbox-inline">
+            <input id="matchProfilesCheckbox" type="checkbox" checked />
+            <span>Reconocer automáticamente perfiles de voz guardados</span>
+          </label>
+          <label class="checkbox-inline">
+            <input id="guidedProfilesCheckbox" type="checkbox" />
+            <span>Guiar clasificación directamente con perfiles guardados (recomendado si ya guardaste sus voces)</span>
+          </label>
+        </div>
+        <button id="analyzeBtn" class="btn btn-primary btn-lg" type="button">Analizar voces</button>
+      </div>
+
+      <div id="progressWrap" class="progress-wrap hidden">
+        <div class="progress-bar-bg">
+          <div id="progressBarFill" class="progress-bar-fill" style="width: 0%"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="progressText">Preparando...</span>
+          <span id="progressPct">0%</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: TIMELINE & SPEAKERS -->
+    <section class="card hidden" id="stepSpeakers">
+      <div class="card-header">
+        <span class="step-pill">2</span>
+        <div>
+          <h2>Corregir línea de tiempo, asignar iconos <code>.png</code> y recalibrar</h2>
+          <p class="muted">Haz clic en cualquier bloque de color para escucharlo, moverlo a la persona correcta, dividirlo o eliminarlo.</p>
+        </div>
+      </div>
+
+      <!-- LIVE PREVIEW & TIMELINE -->
+      <div class="timeline-panel">
+        <div class="player-row">
+          <audio id="mainAudioPlayer" controls preload="metadata"></audio>
+          <div class="time-readout" id="timeReadout">00:00.0 / 00:00.0</div>
+        </div>
+
+        <div class="live-stage">
+          <div class="live-stage-header">
+            <div class="live-stage-label">Vista previa en vivo (iconos activos ahora)</div>
+            <span id="liveActiveBadge" class="badge badge-muted">Silencio</span>
+          </div>
+          <div id="liveIconsRow" class="live-icons-row"></div>
+        </div>
+
+        <!-- PROBABILITY & INSTANT RECALIBRATION TOOLBAR -->
+        <div class="tuning-bar">
+          <div class="tuning-group">
+            <label for="minConfSlider">
+              Resaltar clips dudosos (&lt; <strong id="minConfVal">65%</strong>):
+            </label>
+            <input id="minConfSlider" type="range" min="0" max="95" step="5" value="65" />
+            <button id="nextUncertainBtn" class="btn btn-warning btn-sm" type="button">
+              Siguiente dudoso (<span id="uncertainCount">0</span>)
+            </button>
+            <button id="nextOverlapBtn" class="btn btn-overlap btn-sm" type="button">
+              Siguiente simultáneo (<span id="overlapCount">0</span>)
+            </button>
+          </div>
+
+          <div class="tuning-group">
+            <button id="reclusterBtn" class="btn btn-secondary btn-sm" type="button" title="Aplica el número de hablantes, sensibilidad y estabilidad del Paso 1 usando los embeddings ya calculados">
+              Re-aplicar ajustes (instantáneo)
+            </button>
+            <button id="recalibrateBtn" class="btn btn-primary btn-sm" type="button" title="Recalcula las huellas de voz con tus correcciones manuales y corrige automáticamente el resto de la línea de tiempo">
+              Recalibrar voces con mis correcciones
+            </button>
+          </div>
+        </div>
+
+        <div class="timeline-header">
+          <span class="muted">Clic en un bloque = seleccionarlo para editar · Clic en zona vacía = saltar reproducción</span>
+          <span id="sourceSummary" class="muted"></span>
+        </div>
+
+        <div id="timelineTracks" class="timeline-tracks"></div>
+
+        <!-- SELECTED SEGMENT EDITOR -->
+        <div id="segmentEditor" class="segment-editor hidden">
+          <div class="seg-editor-info">
+            <strong id="segEditorTitle">Segmento seleccionado</strong>
+            <span id="segEditorTime" class="badge badge-muted">00:00.0 &rarr; 00:00.0</span>
+            <span id="segEditorConf" class="badge badge-muted">Confianza: --%</span>
+          </div>
+          <div class="seg-editor-controls">
+            <button id="segPlayBtn" class="btn btn-secondary btn-sm" type="button">▶ Escuchar clip</button>
+            <span class="seg-move-label muted">Mover a:</span>
+            <div id="segReassignBtns" class="seg-reassign-btns"></div>
+            <span class="seg-move-label muted">También habla aquí (+):</span>
+            <div id="segAddSimultaneousBtns" class="seg-reassign-btns"></div>
+            <button id="segSplitBtn" class="btn btn-secondary btn-sm" type="button" title="Divide este segmento en la posición actual del cabezal de audio">
+              ✂ Dividir en cabezal
+            </button>
+            <button id="segDeleteBtn" class="btn btn-danger btn-sm" type="button">🗑 Eliminar</button>
+            <button id="segCloseBtn" class="btn btn-ghost btn-sm" type="button">&times;</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SPEAKERS GRID -->
+      <div id="speakersGrid" class="speakers-grid"></div>
+    </section>
+
+    <!-- STEP 3: EXPORT PREMIERE XML -->
+    <section class="card hidden" id="stepExport">
+      <div class="card-header">
+        <span class="step-pill">3</span>
+        <div>
+          <h2>Configurar secuencia y exportar XML para Adobe Premiere Pro</h2>
+          <p class="muted">Cada persona habilitada se exporta en su propia pista de video (V2, V3, ...) apareciendo únicamente cuando habla.</p>
+        </div>
+      </div>
+
+      <div class="export-grid">
+        <div class="field">
+          <label for="seqNameInput">Nombre de la secuencia</label>
+          <input id="seqNameInput" type="text" value="AutoImageAudio_Speakers" />
+        </div>
+
+        <div class="field">
+          <label for="resPresetSelect">Resolución de la secuencia</label>
+          <select id="resPresetSelect">
+            <option value="1920x1080">1920 × 1080 (Full HD 16:9)</option>
+            <option value="3840x2160">3840 × 2160 (4K UHD 16:9)</option>
+            <option value="2560x1440">2560 × 1440 (2K QHD 16:9)</option>
+            <option value="1080x1920">1080 × 1920 (Vertical / Shorts)</option>
+            <option value="1280x720">1280 × 720 (HD 720p)</option>
+            <option value="custom">Personalizada...</option>
+          </select>
+        </div>
+
+        <div class="field custom-res hidden" id="customWidthField">
+          <label for="widthInput">Ancho (px)</label>
+          <input id="widthInput" type="number" min="16" max="15360" value="1920" />
+        </div>
+
+        <div class="field custom-res hidden" id="customHeightField">
+          <label for="heightInput">Alto (px)</label>
+          <input id="heightInput" type="number" min="16" max="8640" value="1080" />
+        </div>
+
+        <div class="field">
+          <label for="fpsSelect">Fotogramas por segundo (FPS)</label>
+          <select id="fpsSelect">
+            <option value="23.976">23.976 fps</option>
+            <option value="24">24 fps</option>
+            <option value="25">25 fps</option>
+            <option value="29.97">29.97 fps</option>
+            <option value="30" selected>30 fps</option>
+            <option value="50">50 fps</option>
+            <option value="59.94">59.94 fps</option>
+            <option value="60">60 fps</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="export-toggles">
+        <label class="checkbox-inline">
+          <input id="leaveV1Checkbox" type="checkbox" checked />
+          <span>Dejar pista V1 libre para tu video principal (iconos a partir de V2, V3, ...)</span>
+        </label>
+        <label class="checkbox-inline">
+          <input id="filterLowConfCheckbox" type="checkbox" />
+          <span>Omitir en el XML los clips automáticos con confianza menor a <strong id="exportMinConfLabel">65%</strong> (los corregidos manualmente siempre se incluyen)</span>
+        </label>
+        <label class="checkbox-inline">
+          <input id="includeAudioCheckbox" type="checkbox" />
+          <span>Incluir también la pista de audio original dentro de la secuencia XML</span>
+        </label>
+      </div>
+
+      <div class="export-actions">
+        <button id="exportXmlBtn" class="btn btn-success btn-lg" type="button">
+          Descargar XML para Adobe Premiere Pro
+        </button>
+        <div id="exportInfo" class="export-info hidden"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- PROFILES MODAL -->
+  <div id="profilesModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="profilesModalTitle">
+    <div class="modal-backdrop" id="closeProfilesBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h3 id="profilesModalTitle">Perfiles de voz guardados</h3>
+          <p class="muted">Cuando analices nuevos audios, estas voces se reconocerán automáticamente con su nombre e ícono.</p>
+        </div>
+        <button id="closeProfilesBtn" class="btn btn-ghost" type="button">&times;</button>
+      </div>
+      <div id="profilesList" class="profiles-list"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <audio id="clipPlayer" hidden></audio>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
